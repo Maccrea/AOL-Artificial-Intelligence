@@ -1,56 +1,76 @@
-# Welcome to your Expo app 👋
+# Frontend (Expo / React Native)
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Aplikasi pemeriksaan kondisi (Normal / Lelah / Mabuk) dari pola langkah, dengan dua role: **Petugas** dan **User (peserta)**.
 
-## Get started
-
-1. Install dependencies
-
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+## Menjalankan
 
 ```bash
-npm run reset-project
+npm install
+npx expo start      # lalu scan QR pakai Expo Go, atau tekan w untuk web
 ```
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+Akun demo (data dummy, hanya tampil di mode development):
 
-### Other setup steps
+| Role | Login |
+|---|---|
+| Petugas | `petugas@demo.id` / `demo1234` |
+| Peserta | NIK `3171012345670001` atau tombol "Mulai Baca e-KTP" (simulasi) |
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+## Struktur folder
 
-## Learn more
+```
+src/
+├── app/                       # ROUTES (Expo Router, 1 file = 1 halaman)
+│   ├── _layout.tsx            # root: AuthProvider + Splash Screen
+│   ├── index.tsx              # redirect sesuai role
+│   ├── login.tsx              # login Petugas (email/NIP) & Peserta (tap e-KTP / NIK)
+│   ├── register.tsx           # daftar peserta
+│   ├── petugas/
+│   │   ├── (tabs)/            # Beranda · Riwayat · (+) · Profil
+│   │   └── scan/              # identifikasi → rekam → hasil
+│   ├── user/
+│   │   └── (tabs)/            # Beranda · Riwayat · Profil
+│   └── pemeriksaan/[id].tsx   # detail pemeriksaan (modal, dipakai 2 role)
+├── components/
+│   ├── ui/                    # komponen dasar reusable (Button, Card, TextField, ...)
+│   ├── scan/                  # komponen fitur (ResultCard, HistoryList, grafik sensor, ...)
+│   ├── navigation/bottom-tabs.tsx   # bottom tab bar ala Instagram (reusable)
+│   └── profile-view.tsx       # halaman profil (dipakai 2 role)
+├── services/
+│   ├── api.ts                 # ⚠️ SATU-SATUNYA pintu data (masih mock)
+│   └── mock-data.ts           # data dummy
+├── context/                   # auth (sesi login) & scan-flow (data antar-step)
+├── hooks/                     # useAsync, useNfcReader (mock), useMotionRecorder (mock)
+├── constants/                 # theme (warna/spacing) & app (nama app, status)
+├── types/                     # tipe data (Officer, Citizen, ScanHistory, ...)
+└── utils/format.ts            # format tanggal, NIK, persen
+```
 
-To learn more about developing your project with Expo, look at the following resources:
+## Bottom tab bar reusable
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+Satu komponen untuk semua role. Cukup kirim daftar tab:
 
-## Join the community
+```tsx
+<BottomTabs
+  tabs={[
+    { name: 'beranda', href: '/user', label: 'Beranda', icon: 'home', activeIcon: 'homeFill' },
+    { name: 'riwayat', href: '/user/riwayat', label: 'Riwayat', icon: 'history' },
+  ]}
+  action={{ icon: 'add', label: 'Baru', onPress: () => {} }} // opsional, tombol "+" di tengah
+  showLabels={false}                                         // true = tampilkan teks di bawah ikon
+/>
+```
 
-Join our community of developers creating universal apps.
+Ikon baru ditambahkan di `src/components/ui/icon.tsx`.
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+## Untuk branch `api-fetch`
+
+UI **tidak** mengambil data langsung dari Supabase/FastAPI. Semua lewat `src/services/api.ts`.
+Ganti isi tiap fungsi di sana dengan panggilan asli **tanpa mengubah nama, parameter, atau tipe return**, dan UI langsung jalan.
+Kalau gagal, lempar `ApiError('pesan ramah')` dan pesannya otomatis tampil di layar.
+
+Bagian lain yang masih simulasi (dicari dengan `TODO`):
+
+- `context/auth.tsx`: simpan dan baca sesi login (Supabase session / SecureStore)
+- `hooks/use-nfc-reader.ts`: baca UID e-KTP (`react-native-nfc-manager`, butuh development build)
+- `hooks/use-motion-recorder.ts`: accelerometer & gyroscope (`expo-sensors`)
