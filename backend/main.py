@@ -1,46 +1,90 @@
-import os
-import requests
+import joblib
+import numpy as np
+import pandas as pd
+from typing import List
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from dotenv import load_dotenv
 
-# Muat variabel environment dari file .env
-load_dotenv()
+app = FastAPI(title="Gait Anomaly Detection API")
 
-app = FastAPI(title="AI MVP Backend", version="1.0")
+# Izinkan koneksi dari semua IP lokal / React Native
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
-USE_LOCAL_AI = os.getenv("USE_LOCAL_AI", "True").lower() == "true"
+# Load model ML yang sudah dilatih
+artifact = joblib.load('gait_model.pkl')
+model = artifact['model']
+feature_names = artifact['feature_names']
 
-class PromptRequest(BaseModel):
-    prompt: str
+class SensorPoint(BaseModel):
+    timestamp: float
+    acc_x: float
+    acc_y: float
+    acc_z: float
+    gyro_x: float
+    gyro_y: float
+    gyro_z: float
+
+class PredictRequest(BaseModel):
+    user_ktp_uid: str
+    officer_id: str
+    sensor_data: List[SensorPoint]
+
+def extract_features_from_payload(points: List[SensorPoint]):
+    df = pd.DataFrame([{
+        'x_acc': p.acc_x, 'y_acc': p.acc_y, 'z_acc': p.acc_z,
+        'x_gyro': p.gyro_x, 'y_gyro': p.gyro_y, 'z_gyro': p.gyro_z
+    } for p in points])
+    
+    features = {}
+    cols = ['x_acc', 'y_acc', 'z_acc', 'x_gyro', 'y_gyro', 'z_gyro']
+    for col in cols:
+        series = df[col].values
+        features[f'{col}_mean'] = float(np.mean(series))
+        features[f'{col}_std'] = float(np.std(series))
+        features[f'{col}_max'] = float(np.max(series))
+        features[f'{col}_min'] = float(np.min(series))
+        features[f'{col}_rms'] = float(np.sqrt(np.mean(series**2)))
+        features[f'{col}_iqr'] = float(np.percentile(series, 75) - np.percentile(series, 25))
+        
+    acc_mag = np.sqrt(df['x_acc']**2 + df['y_acc']**2 + df['z_acc']**2)
+    gyro_mag = np.sqrt(df['x_gyro']**2 + df['y_gyro']**2 + df['z_gyro']**2)
+    
+    features['acc_mag_mean'] = float(np.mean(acc_mag))
+    features['acc_mag_std'] = float(np.std(acc_mag))
+    features['gyro_mag_mean'] = float(np.mean(gyro_mag))
+    features['gyro_mag_std'] = float(np.std(gyro_mag))
+    
+    return pd.DataFrame([features])[feature_names], features
 
 @app.get("/")
-def read_root():
-    return {"status": "AI Backend API Berjalan Mulus!", "mode": "Lokal" if USE_LOCAL_AI else "Cloud"}
+def health_check():
+    return {"status": "online", "model_loaded": True}
 
-@app.post("/api/ask")
-async def ask_ai(req: PromptRequest):
-    if USE_LOCAL_AI:
-        url = "http://localhost:11434/api/generate"
-        payload = {
-            "model": "dolphin-mistral",
-            "prompt": req.prompt,
-            "stream": False
+@app.post("/api/predict-gait")
+def predict_gait(req: PredictRequest):
+    if len(req.sensor_data) < 20:
+        raise HTTPException(status_code=400, detail="Data sensor terlalu sedikit (minimal 1 detik)")
+        
+    X_input, raw_summary = extract_features_from_payload(req.sensor_data)
+    prediction = model.predict(X_input)[0]
+    probabilities = model.predict_proba(X_input)[0]
+    confidence = round(float(np.max(probabilities)) * 100, 2)
+    
+    return {
+        "user_ktp_uid": req.user_ktp_uid,
+        "officer_id": req.officer_id,
+        "prediction_result": prediction,
+        "confidence_score": confidence,
+        "sensor_summary": {
+            "acc_stability": round(raw_summary['acc_mag_std'], 3),
+            "gyro_sway": round(raw_summary['gyro_mag_std'], 3),
+            "avg_acceleration": round(raw_summary['acc_mag_mean'], 3)
         }
-
-        try:
-            response = requests.post(url, json=payload)
-            response.raise_for_status()
-            data = response.json()
-            return {
-                "source": "Ollama (Local)",
-                "answer": data.get("response", "")
-            }
-        except requests.exceptions.RequestException as e:
-            raise HTTPException(status_code=500, detail=f"Gagal menghubungi Ollama lokal: {str(e)}")
-
-    else:
-        return {
-            "source": "Cloud API",
-            "answer": "Mode Cloud aktif! (Kode integrasi Groq/Gemini belum diisi)."
-        }
+    }
