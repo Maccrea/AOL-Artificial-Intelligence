@@ -42,7 +42,10 @@ export default function HasilScreen() {
     let active = true;
     setResult(null);
     setError(undefined);
-    analyzeMotion(recording)
+    analyzeMotion(recording, {
+      ktpUid: flow.citizen?.nfcUid ?? flow.citizen?.nik,
+      officerId: officer.id,
+    })
       .then((r) => active && setResult(r))
       .catch((e: Error) => active && setError(e.message));
     return () => {
@@ -60,8 +63,6 @@ export default function HasilScreen() {
     router.dismissTo('/petugas/scan/identifikasi');
   };
 
-  // --- Berhasil disimpan ---
-  // (dicek sebelum guard di bawah, karena flow.reset() mengosongkan citizen/recording)
   if (saved) {
     return (
       <Screen

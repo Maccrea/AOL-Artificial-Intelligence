@@ -1,4 +1,4 @@
-import { Accelerometer, Gyroscope } from 'expo-sensors';
+import { DeviceMotion } from 'expo-sensors';
 import { useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 
@@ -6,33 +6,24 @@ import type { MotionSample } from '@/types';
 
 type RecorderStatus = 'idle' | 'recording' | 'done';
 
-/**
- * 🔧 GANTI (TANYA MACREA):
- * Expo Accelerometer membaca satuan `g` (saat diam nilai gravitasi ~1.0).
- * - Kalau model AI Macrea dilatih pakai satuan `g` -> biarkan `1`
- * - Kalau model AI Macrea dilatih pakai satuan `m/s²` (saat diam ~9.81) -> ubah jadi `9.80665`
- */
-const ACCEL_SCALE = 1;
-
-/**
- * Perekam accelerometer + gyroscope menggunakan `expo-sensors`.
- * - Di HP (Expo Go): membaca sensor fisik Accelerometer & Gyroscope secara real-time.
- * - Di laptop/web (tidak ada sensor fisik): otomatis fallback ke gelombang simulasi supaya UI tetap bisa dites.
- */
 export function useMotionRecorder({ durationMs = 15_000, intervalMs = 50 } = {}) {
   const [status, setStatus] = useState<RecorderStatus>('idle');
   const [samples, setSamples] = useState<MotionSample[]>([]);
+  const [liveMagnitude, setLiveMagnitude] = useState(0);
+
   const startedAt = useRef(0);
   const latestAccel = useRef({ x: 0, y: 0, z: 0 });
   const latestGyro = useRef({ x: 0, y: 0, z: 0 });
   const receivedRealSensor = useRef(false);
 
   useEffect(() => {
-    if (status !== 'recording') return;
+    if (status !== 'recording') {
+      setLiveMagnitude(0);
+      return;
+    }
 
     let cancelled = false;
-    let accelSub: { remove: () => void } | null = null;
-    let gyroSub: { remove: () => void } | null = null;
+    let sub: { remove: () => void } | null = null;
     let timerId: ReturnType<typeof setInterval> | null = null;
 
     receivedRealSensor.current = false;
@@ -40,46 +31,38 @@ export function useMotionRecorder({ durationMs = 15_000, intervalMs = 50 } = {})
 
     async function setupSensors() {
       try {
-        // Di web laptop biasanya sensor fisik tidak tersedia; di HP Android/iOS tersedia.
-        const accelAvailable = await Accelerometer.isAvailableAsync();
-        const gyroAvailable = await Gyroscope.isAvailableAsync();
-
+        const available = await DeviceMotion.isAvailableAsync();
         if (cancelled) return;
 
-        if (accelAvailable && Platform.OS !== 'web') {
-          await Accelerometer.requestPermissionsAsync();
+        if (available && Platform.OS !== 'web') {
+          await DeviceMotion.requestPermissionsAsync();
         }
-        if (gyroAvailable && Platform.OS !== 'web') {
-          await Gyroscope.requestPermissionsAsync();
-        }
+        if (cancelled || !available) return;
 
-        if (cancelled) return;
+        DeviceMotion.setUpdateInterval(intervalMs);
+        sub = DeviceMotion.addListener((data) => {
+          receivedRealSensor.current = true;
+          const acc = data.acceleration ?? data.accelerationIncludingGravity;
+          const rot = data.rotationRate;
 
-        if (accelAvailable) {
-          Accelerometer.setUpdateInterval(intervalMs);
-          accelSub = Accelerometer.addListener((data) => {
-            receivedRealSensor.current = true;
+          if (acc) {
             latestAccel.current = {
-              x: data.x * ACCEL_SCALE,
-              y: data.y * ACCEL_SCALE,
-              z: data.z * ACCEL_SCALE,
+              x: acc.x ?? 0,
+              y: acc.y ?? 0,
+              z: acc.z ?? 0,
             };
-          });
-        }
-
-        if (gyroAvailable) {
-          Gyroscope.setUpdateInterval(intervalMs);
-          gyroSub = Gyroscope.addListener((data) => {
-            receivedRealSensor.current = true;
+          }
+          if (rot) {
+            const toRad = Math.PI / 180;
             latestGyro.current = {
-              x: data.x,
-              y: data.y,
-              z: data.z,
+              x: (rot.alpha ?? 0) * toRad,
+              y: (rot.beta ?? 0) * toRad,
+              z: (rot.gamma ?? 0) * toRad,
             };
-          });
-        }
+          }
+        });
       } catch {
-        // Jika izin ditolak / perangkat tidak mendukung sensor, tetap lanjut pakai fallback simulasi.
+        // Fallback otomatis ke simulasi jika berjalan di web/emulator tanpa sensor
       }
     }
 
@@ -101,6 +84,8 @@ export function useMotionRecorder({ durationMs = 15_000, intervalMs = 50 } = {})
           }
         : mockSample(t);
 
+      const mag = Math.hypot(nextSample.ax, nextSample.ay, nextSample.az);
+      setLiveMagnitude(Number(Math.min(mag, 6).toFixed(2)));
       setSamples((prev) => [...prev, nextSample]);
 
       if (elapsed >= durationMs) {
@@ -111,8 +96,7 @@ export function useMotionRecorder({ durationMs = 15_000, intervalMs = 50 } = {})
     return () => {
       cancelled = true;
       if (timerId) clearInterval(timerId);
-      accelSub?.remove();
-      gyroSub?.remove();
+      sub?.remove();
     };
   }, [status, durationMs, intervalMs]);
 
@@ -123,6 +107,7 @@ export function useMotionRecorder({ durationMs = 15_000, intervalMs = 50 } = {})
     samples,
     elapsedMs,
     progress: elapsedMs / durationMs,
+    liveMagnitude,
     start: () => {
       setSamples([]);
       setStatus('recording');
@@ -134,23 +119,22 @@ export function useMotionRecorder({ durationMs = 15_000, intervalMs = 50 } = {})
   };
 }
 
-const STEP_HZ = 1.8;
+const STEP_HZ = 1.85;
 const noise = (scale: number) => (Math.random() - 0.5) * scale;
 
 function mockSample(t: number): MotionSample {
   const w = 2 * Math.PI * STEP_HZ * t;
   return {
     t,
-    ax: 0.35 * Math.sin(w) + noise(0.15),
-    ay: 1 + 0.55 * Math.sin(2 * w) + noise(0.2),
-    az: 0.25 * Math.cos(w) + noise(0.15),
-    gx: 1.1 * Math.sin(w + 0.6) + noise(0.3),
-    gy: 0.6 * Math.cos(2 * w) + noise(0.25),
-    gz: 0.4 * Math.sin(w - 0.4) + noise(0.2),
+    ax: 0.45 * Math.sin(w) + noise(0.18),
+    ay: 1.35 * Math.abs(Math.sin(w)) + noise(0.22),
+    az: 0.35 * Math.cos(w) + noise(0.18),
+    gx: 1.05 * Math.sin(w + 0.6) + noise(0.28),
+    gy: 0.55 * Math.cos(2 * w) + noise(0.22),
+    gz: 0.38 * Math.sin(w - 0.4) + noise(0.18),
   };
 }
 
-/** Ringkas ribuan sampel jadi ~points titik magnitudo untuk disimpan sebagai preview grafik. */
 export function summarize(samples: MotionSample[], kind: 'accel' | 'gyro', points = 40) {
   if (samples.length === 0) return [];
   const bucket = Math.max(1, Math.floor(samples.length / points));

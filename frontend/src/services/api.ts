@@ -1,19 +1,3 @@
-/**
- * ============================================================
- *  PINTU DATA UTAMA (`api-fetch`)
- * ============================================================
- * Semua screen mengambil & mengirim data HANYA lewat fungsi di file ini.
- *
- * Saklar diatur lewat file `frontend/.env.local`:
- * - EXPO_PUBLIC_USE_MOCK_AI=true  -> prediksi AI masih simulasi
- * - EXPO_PUBLIC_USE_MOCK_AI=false -> nembak FastAPI Macrea beneran!
- * - EXPO_PUBLIC_USE_MOCK_DB=true  -> Login & Riwayat masih pakai mock-data
- * - EXPO_PUBLIC_USE_MOCK_DB=false -> nembak Backend Sean (Supabase) beneran!
- *
- * Cari tulisan `🔧 GANTI` untuk bagian yang perlu dicocokkan setelah
- * Macrea & Sean memberikan format JSON pastinya.
- */
-
 import {
   citizens,
   DEMO_PASSWORD,
@@ -34,10 +18,6 @@ import { daysAgo } from '@/utils/format';
 
 export class ApiError extends Error {}
 
-// ============================================================
-// KONFIGURASI ALAMAT SERVER (dibaca dari frontend/.env.local)
-// ============================================================
-
 const AI_BASE_URL = (process.env.EXPO_PUBLIC_AI_URL ?? 'http://10.41.53.120:8000').replace(
   /\/+$/,
   ''
@@ -47,17 +27,13 @@ const DB_BASE_URL = (process.env.EXPO_PUBLIC_DB_URL ?? 'http://10.41.53.120:8000
   ''
 );
 
-const USE_MOCK_AI = (process.env.EXPO_PUBLIC_USE_MOCK_AI ?? 'true').toLowerCase() === 'true';
+const USE_MOCK_AI = (process.env.EXPO_PUBLIC_USE_MOCK_AI ?? 'false').toLowerCase() === 'true';
 const USE_MOCK_DB = (process.env.EXPO_PUBLIC_USE_MOCK_DB ?? 'true').toLowerCase() === 'true';
 
 const REQUEST_TIMEOUT_MS = 15_000;
 
-// 🔧 GANTI: Daftar path endpoint (sesuaikan kalau Macrea / Sean mengubah URL-nya)
 const ENDPOINTS = {
-  // Endpoint FastAPI Macrea
   predictGait: '/api/predict-gait',
-
-  // Endpoint Backend Sean (Supabase)
   loginOfficer: '/api/auth/officer/login',
   loginCitizenNfc: '/api/auth/citizen/nfc',
   loginCitizenNik: '/api/auth/citizen/nik',
@@ -69,10 +45,6 @@ const ENDPOINTS = {
   citizenScans: (citizenId: string) => `/api/citizens/${encodeURIComponent(citizenId)}/scans`,
   scanById: (id: string) => `/api/scans/${encodeURIComponent(id)}`,
 };
-
-// ============================================================
-// HELPER HTTP FETCH + PENANGANAN ERROR RAMAH
-// ============================================================
 
 const delay = (ms = 600) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -139,29 +111,26 @@ async function requestJson<T>(
   }
 }
 
-// ============================================================
-// MAPPING DATA AI MACREA (SENSOR <-> HASIL PREDIKSI)
-// ============================================================
-
-/**
- * 🔧 GANTI: Sesuaikan bentuk JSON ini dengan `class ...(BaseModel)` di `main.py` Macrea!
- * Saat ini mengirim array sumbu accelerometer & gyroscope + daftar sampel lengkap.
- */
-function buildPredictPayload(recording: MotionRecording) {
+function buildPredictPayload(
+  recording: MotionRecording,
+  ktpUid = '04:00:00:00:00:00',
+  officerId = 'off-001'
+) {
   return {
-    duration_ms: recording.durationMs,
-    acc_x: recording.samples.map((s) => s.ax),
-    acc_y: recording.samples.map((s) => s.ay),
-    acc_z: recording.samples.map((s) => s.az),
-    gyro_x: recording.samples.map((s) => s.gx),
-    gyro_y: recording.samples.map((s) => s.gy),
-    gyro_z: recording.samples.map((s) => s.gz),
+    user_ktp_uid: ktpUid,
+    officer_id: officerId,
+    sensor_data: recording.samples.map((s) => ({
+      timestamp: s.t,
+      acc_x: s.ax,
+      acc_y: s.ay,
+      acc_z: s.az,
+      gyro_x: s.gx,
+      gyro_y: s.gy,
+      gyro_z: s.gz,
+    })),
   };
 }
 
-/**
- * Menyamakan berbagai kemungkinan nama label dari AI Macrea menjadi `'normal' | 'lelah' | 'mabuk'`.
- */
 function normalizeScanStatus(raw: unknown): ScanStatus {
   const text = String(raw ?? '')
     .trim()
@@ -174,38 +143,41 @@ function normalizeScanStatus(raw: unknown): ScanStatus {
   throw new ApiError(`Label prediksi AI tidak dikenali: "${String(raw)}"`);
 }
 
-/**
- * 🔧 GANTI: Sesuaikan pembacaan field response JSON dari `/api/predict-gait` Macrea.
- * Sudah mendukung beberapa nama field umum (`status` / `prediction` / `label` / `hasil`).
- */
 function parsePredictResponse(
   raw: Record<string, unknown>,
   sampleCount: number
 ): AnalysisResult {
-  const rawStatus = raw.status ?? raw.prediction ?? raw.label ?? raw.hasil ?? raw.result;
+  const rawStatus = raw.prediction_result ?? raw.status ?? raw.prediction ?? raw.label;
   const status = normalizeScanStatus(rawStatus);
 
-  const rawConf = Number(raw.confidence ?? raw.probability ?? raw.akurasi ?? raw.score ?? 0.85);
+  const rawConf = Number(raw.confidence_score ?? raw.confidence ?? 85);
   const normalizedConf = rawConf > 1 ? rawConf / 100 : rawConf;
   const confidence = Number(Math.max(0, Math.min(1, normalizedConf)).toFixed(2));
 
-  const rawMetrics = raw.metrics as Partial<GaitMetrics> | undefined;
+  const summary = raw.sensor_summary as
+    | { acc_stability?: number; gyro_sway?: number; avg_acceleration?: number }
+    | undefined;
+
   const fallback = metricsFor(status, sampleCount);
+  const accStd = Number(summary?.acc_stability ?? 0.2);
+  const gyroStd = Number(summary?.gyro_sway ?? 0.15);
+
   const metrics: GaitMetrics = {
-    stepStability: Number(rawMetrics?.stepStability ?? fallback.stepStability),
-    cadence: Number(rawMetrics?.cadence ?? fallback.cadence),
-    symmetry: Number(rawMetrics?.symmetry ?? fallback.symmetry),
-    swayIndex: Number(rawMetrics?.swayIndex ?? fallback.swayIndex),
+    stepStability: summary
+      ? Math.max(25, Math.min(99, Math.round(100 - accStd * 22)))
+      : fallback.stepStability,
+    cadence: fallback.cadence,
+    symmetry: summary
+      ? Math.max(30, Math.min(99, Math.round(100 - gyroStd * 25)))
+      : fallback.symmetry,
+    swayIndex: summary
+      ? Number(Math.max(0.05, Math.min(0.95, gyroStd * 0.45)).toFixed(2))
+      : fallback.swayIndex,
   };
 
   return { status, confidence, metrics };
 }
 
-// ============================================================
-// ---------- AUTH ----------
-// ============================================================
-
-/** Petugas login pakai email atau NIP + password. */
 export async function loginOfficer(identifier: string, password: string): Promise<Officer> {
   if (USE_MOCK_DB) {
     await delay(800);
@@ -217,14 +189,12 @@ export async function loginOfficer(identifier: string, password: string): Promis
     return officer;
   }
 
-  // 🔧 GANTI: sesuaikan nama field login sesuai backend Sean
   return requestJson<Officer>(DB_BASE_URL, ENDPOINTS.loginOfficer, {
     method: 'POST',
     body: { identifier: identifier.trim(), password },
   });
 }
 
-/** Peserta login dengan tap e-KTP (UID NFC). */
 export async function loginCitizenByNfc(nfcUid: string): Promise<Citizen> {
   if (USE_MOCK_DB) {
     await delay();
@@ -239,7 +209,6 @@ export async function loginCitizenByNfc(nfcUid: string): Promise<Citizen> {
   });
 }
 
-/** Peserta login dengan NIK manual (HP tidak support NFC). */
 export async function loginCitizenByNik(nik: string): Promise<Citizen> {
   if (USE_MOCK_DB) {
     await delay();
@@ -275,7 +244,6 @@ export async function registerCitizen(input: {
     return citizen;
   }
 
-  // 🔧 GANTI: sesuaikan field registrasi peserta dengan tabel Supabase Sean
   return requestJson<Citizen>(DB_BASE_URL, ENDPOINTS.registerCitizen, {
     method: 'POST',
     body: {
@@ -287,11 +255,6 @@ export async function registerCitizen(input: {
   });
 }
 
-// ============================================================
-// ---------- PETUGAS ----------
-// ============================================================
-
-/** Cari peserta dari UID NFC e-KTP yang di-tap petugas. */
 export async function findCitizenByNfc(nfcUid: string): Promise<Citizen> {
   if (USE_MOCK_DB) {
     await delay();
@@ -338,24 +301,26 @@ export async function getOfficerHistory(officerId: string): Promise<ScanHistory[
   return sortByNewest(items);
 }
 
-/** Kirim data sensor ke FastAPI Macrea, model ML mengembalikan status + confidence. */
-export async function analyzeMotion(recording: MotionRecording): Promise<AnalysisResult> {
-  if (recording.samples.length === 0) {
-    throw new ApiError('Data sensor kosong, ulangi perekaman.');
+export async function analyzeMotion(
+  recording: MotionRecording,
+  meta?: { ktpUid?: string; officerId?: string }
+): Promise<AnalysisResult> {
+  if (recording.samples.length < 20) {
+    throw new ApiError('Data sensor terlalu sedikit (minimal 1 detik), ulangi perekaman.');
   }
 
   if (USE_MOCK_AI) {
-    await delay(1800);
+    await delay(1500);
     const roll = Math.random();
     const status: ScanStatus = roll < 0.65 ? 'normal' : roll < 0.88 ? 'lelah' : 'mabuk';
     return {
       status,
-      confidence: Number((0.72 + Math.random() * 0.26).toFixed(2)),
+      confidence: Number((0.78 + Math.random() * 0.2).toFixed(2)),
       metrics: metricsFor(status, recording.samples.length),
     };
   }
 
-  const payload = buildPredictPayload(recording);
+  const payload = buildPredictPayload(recording, meta?.ktpUid, meta?.officerId);
   const rawResponse = await requestJson<Record<string, unknown>>(
     AI_BASE_URL,
     ENDPOINTS.predictGait,
@@ -367,7 +332,6 @@ export async function analyzeMotion(recording: MotionRecording): Promise<Analysi
   return parsePredictResponse(rawResponse, recording.samples.length);
 }
 
-/** Simpan hasil pemeriksaan ke tabel `scan_histories` lewat Backend Sean. */
 export async function saveScan(input: {
   citizen: Citizen;
   officer: Officer;
@@ -385,9 +349,9 @@ export async function saveScan(input: {
       location: input.officer.post,
       status: input.result.status,
       confidence: input.result.confidence,
-      metrics: input.result.metrics,
       notes: input.notes?.trim() || undefined,
       createdAt: new Date().toISOString(),
+      metrics: input.result.metrics,
       accelPreview: input.accelPreview,
       gyroPreview: input.gyroPreview,
     };
@@ -395,7 +359,6 @@ export async function saveScan(input: {
     return scan;
   }
 
-  // 🔧 GANTI: sesuaikan nama field body ini dengan endpoint simpan riwayat buatan Sean
   return requestJson<ScanHistory>(DB_BASE_URL, ENDPOINTS.scans, {
     method: 'POST',
     body: {
@@ -412,10 +375,6 @@ export async function saveScan(input: {
   });
 }
 
-// ============================================================
-// ---------- USER / PESERTA ----------
-// ============================================================
-
 export async function getCitizenHistory(citizenId: string): Promise<ScanHistory[]> {
   if (USE_MOCK_DB) {
     await delay(500);
@@ -425,10 +384,6 @@ export async function getCitizenHistory(citizenId: string): Promise<ScanHistory[
   const items = await requestJson<ScanHistory[]>(DB_BASE_URL, ENDPOINTS.citizenScans(citizenId));
   return sortByNewest(items);
 }
-
-// ============================================================
-// ---------- BERSAMA ----------
-// ============================================================
 
 export async function getScanById(id: string): Promise<ScanHistory> {
   if (USE_MOCK_DB) {

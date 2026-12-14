@@ -1,15 +1,16 @@
 import { Redirect, router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StyleSheet, Vibration, View } from 'react-native';
-import Animated, { ZoomIn } from 'react-native-reanimated';
+import Animated, { FadeIn, ZoomIn } from 'react-native-reanimated';
 
+import { GaitPulseAnimation } from '@/components/scan/gait-pulse-animation';
 import { SensorChartCard, useAxisSeries } from '@/components/scan/sensor-chart-card';
 import { ThemedText } from '@/components/themed-text';
 import { AppHeader } from '@/components/ui/app-header';
 import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { Icon, type IconName } from '@/components/ui/icon';
+import { type IconName } from '@/components/ui/icon';
 import { ProgressBar } from '@/components/ui/progress-bar';
 import { Screen } from '@/components/ui/screen';
 import { SCAN_STEPS, StepIndicator } from '@/components/ui/step-indicator';
@@ -25,10 +26,9 @@ type Phase = 'ready' | 'countdown' | 'recording';
 const INSTRUCTIONS: { icon: IconName; text: string }[] = [
   { icon: 'phone', text: 'Masukkan HP ke saku celana depan peserta, layar menghadap ke paha.' },
   { icon: 'walk', text: 'Minta peserta berjalan lurus dengan langkah biasa sejauh ±10 meter.' },
-  { icon: 'clock', text: 'Tekan Mulai. Setelah hitungan 3-2-1, perekaman berjalan 15 detik.' },
+  { icon: 'clock', text: 'Tekan Mulai. Setelah hitungan 3-2-1, perekaman berjalan 30 detik.' },
 ];
 
-/** Section 2: Kalibrasi & perekaman gerak (accelerometer + gyroscope). */
 export default function RekamScreen() {
   const theme = useTheme();
   const flow = useScanFlow();
@@ -39,7 +39,6 @@ export default function RekamScreen() {
   const accel = useAxisSeries(recorder.samples, 'accel');
   const gyro = useAxisSeries(recorder.samples, 'gyro');
 
-  // Hitung mundur 3-2-1 dengan getaran tiap detik.
   useEffect(() => {
     if (phase !== 'countdown') return;
     Vibration.vibrate(60);
@@ -54,7 +53,6 @@ export default function RekamScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, count]);
 
-  // Selesai merekam -> simpan ke flow -> ke halaman hasil.
   useEffect(() => {
     if (recorder.status !== 'done') return;
     Vibration.vibrate([0, 150, 100, 150]);
@@ -107,16 +105,26 @@ export default function RekamScreen() {
   }
 
   if (phase === 'recording') {
+    const remainingSec = (RECORD_DURATION_MS - recorder.elapsedMs) / 1000;
     return (
       <Screen
         edges={['top', 'bottom']}
         header={header}
         footer={<Button title="Batalkan Perekaman" variant="danger" onPress={cancel} />}>
+        <Animated.View entering={FadeIn.duration(300)}>
+          <GaitPulseAnimation
+            active
+            magnitude={recorder.liveMagnitude}
+            remainingSeconds={remainingSec}
+            size={185}
+          />
+        </Animated.View>
+
         <Card variant="filled" style={styles.timerCard}>
           <View style={styles.timerRow}>
             <View style={[styles.recDot, { backgroundColor: theme.danger }]} />
             <ThemedText type="smallBold" themeColor="danger">
-              MEREKAM
+              MEREKAM SINYAL GERAK
             </ThemedText>
             <View style={styles.flex} />
             <ThemedText type="heading" style={styles.mono}>
@@ -125,16 +133,16 @@ export default function RekamScreen() {
           </View>
           <ProgressBar value={recorder.progress} color="danger" />
           <ThemedText type="caption" themeColor="textSecondary">
-            Minta peserta terus berjalan sampai HP bergetar lagi.
+            Minta peserta terus berjalan lurus sampai HP bergetar lagi.
           </ThemedText>
         </Card>
-        <SensorChartCard title="Accelerometer" subtitle="Percepatan (m/s²) · X Y Z" icon="pulse" series={accel} live />
-        <SensorChartCard title="Gyroscope" subtitle="Rotasi (rad/s) · X Y Z" icon="sensor" series={gyro} live />
+
+        <SensorChartCard title="Accelerometer" subtitle="Percepatan linear (m/s²) · X Y Z" icon="pulse" series={accel} live />
+        <SensorChartCard title="Gyroscope" subtitle="Rotasi sudut (rad/s) · X Y Z" icon="sensor" series={gyro} live />
       </Screen>
     );
   }
 
-  // phase === 'ready'
   return (
     <Screen
       edges={['top', 'bottom']}
@@ -157,11 +165,7 @@ export default function RekamScreen() {
         </ThemedText>
       </View>
 
-      <View style={[styles.illustration, { backgroundColor: theme.primarySoft }]}>
-        <Icon name="phone" size={44} color="primary" />
-        <Icon name="chevronRight" size={20} color="primary" />
-        <Icon name="walk" size={56} color="primary" />
-      </View>
+      <GaitPulseAnimation active={false} size={185} />
 
       <View style={styles.instructions}>
         {INSTRUCTIONS.map((step, i) => (
@@ -186,14 +190,6 @@ const styles = StyleSheet.create({
   },
   titleBlock: {
     gap: Spacing.one,
-  },
-  illustration: {
-    height: 150,
-    borderRadius: Radius.lg,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: Spacing.three,
   },
   instructions: {
     gap: Spacing.three,

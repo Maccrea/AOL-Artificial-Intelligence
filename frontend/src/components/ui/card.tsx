@@ -4,12 +4,18 @@ import { Radius, Spacing, type ThemeColor } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 type CardProps = ViewProps & {
-  /** filled = latar abu-abu, outlined = garis tepi, tinted = pakai warna `tint`. */
   variant?: 'filled' | 'outlined' | 'tinted';
   tint?: ThemeColor;
   padded?: boolean;
   onPress?: () => void;
   style?: StyleProp<ViewStyle>;
+};
+
+const TINT_BORDER_MAP: Partial<Record<ThemeColor, ThemeColor>> = {
+  primarySoft: 'primary',
+  successSoft: 'success',
+  warningSoft: 'warning',
+  dangerSoft: 'danger',
 };
 
 export function Card({
@@ -22,12 +28,26 @@ export function Card({
   ...rest
 }: CardProps) {
   const theme = useTheme();
+  const accentBorderKey = TINT_BORDER_MAP[tint] ?? 'border';
+
   const cardStyle: StyleProp<ViewStyle> = [
     styles.base,
     padded && styles.padded,
-    variant === 'filled' && { backgroundColor: theme.backgroundElement },
-    variant === 'outlined' && { backgroundColor: theme.background, borderColor: theme.border, borderWidth: 1 },
-    variant === 'tinted' && { backgroundColor: theme[tint] },
+    variant === 'filled' && {
+      backgroundColor: theme.backgroundSelected,
+      borderColor: theme.border,
+      borderWidth: 1,
+    },
+    variant === 'outlined' && {
+      backgroundColor: theme.backgroundElement,
+      borderColor: theme.border,
+      borderWidth: 1,
+    },
+    variant === 'tinted' && {
+      backgroundColor: theme[tint],
+      borderColor: `${theme[accentBorderKey]}40`,
+      borderWidth: 1,
+    },
     style,
   ];
 
@@ -58,6 +78,7 @@ const styles = StyleSheet.create({
     padding: Spacing.three,
   },
   pressed: {
-    opacity: 0.85,
+    opacity: 0.88,
+    transform: [{ scale: 0.985 }],
   },
 });

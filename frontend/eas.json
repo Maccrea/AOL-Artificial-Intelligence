@@ -1,0 +1,15 @@
+{
+  "cli": { "version": ">= 12.0.0", "appVersionSource": "local" },
+  "build": {
+    "preview": {
+      "channel": "preview",
+      "android": { "buildType": "apk" },
+      "env": {
+        "EXPO_PUBLIC_AI_URL": "https://jeans-variables-shadow-dir.trycloudflare.com",
+        "EXPO_PUBLIC_DB_URL": "https://jeans-variables-shadow-dir.trycloudflare.com",
+        "EXPO_PUBLIC_USE_MOCK_AI": "false",
+        "EXPO_PUBLIC_USE_MOCK_DB": "false"
+      }
+    }
+  }
+}

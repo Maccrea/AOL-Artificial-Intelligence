@@ -6,7 +6,7 @@ import type { ScanStatus } from '@/types';
 export const APP_NAME = 'GaitCheck';
 
 /** Lama perekaman gerak (ms). */
-export const RECORD_DURATION_MS = 15_000;
+export const RECORD_DURATION_MS = 30_000;
 
 export const STATUS_META: Record<
   ScanStatus,
